@@ -3,10 +3,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch
 boxes = [
- ("Your program", "setPower(60)", "#e8eef7"),
- ("1  Software", "calibration curve:\n60% power\n-> 19% duty", "#fdf1dc"),
- ("2  Electronics", "PWM driver:\nbattery on 19%,\nmotor floats the rest", "#fdf1dc"),
- ("3  Mechanics", "motor + gearbox:\ndry friction\n~0.4-0.8 V", "#fdf1dc"),
+ ("Program", "setPower(60)", "#e8eef7"),
+ ("1. Software", "calibration curve:\n60% power\n-> 19% duty", "#fdf1dc"),
+ ("2. Electronics", "PWM driver:\nbattery on 19%,\nmotor floats the rest", "#fdf1dc"),
+ ("3. Mechanics", "motor + gearbox:\ndry friction\n~0.4-0.8 V", "#fdf1dc"),
  ("Wheel", "encoder angle\n(what we\nmeasure)", "#e8eef7"),
 ]
 fig, ax = plt.subplots(figsize=(12, 3.1), dpi=200)
@@ -20,6 +20,6 @@ for i, (t, s, c) in enumerate(boxes):
     if i < len(boxes) - 1:
         ax.annotate("", xy=(x + w + gap - 0.04, y + h/2), xytext=(x + w + 0.04, y + h/2),
                     arrowprops=dict(arrowstyle="-|>", lw=1.6, color="#333"))
-ax.text(6.35, 0.3, "The simple model assumes the power you set reaches the motor unchanged. Layers 1 and 2 change it.",
+ax.text(6.35, 0.3, "The simple model assumes the requested power reaches the motor unchanged, but layers 1 and 2 change it.",
         ha="center", fontsize=10, style="italic", color="#444")
 fig.savefig(sys.argv[1], bbox_inches="tight", facecolor="white")

@@ -4,91 +4,105 @@
 
 ---
 
-A DC motor seems like the simplest part of a robot, especially when you are just getting into robotics. On paper it is two short equations, one electrical and one mechanical. The version I used for my robot comes down to just three numbers: how fast the motor spins for a given voltage, how quickly it gets up to speed, and how much voltage friction eats before the wheel moves at all.
+I thought a DC motor would be one of the easiest parts of my robot to simulate. In theory, its behavior comes down to two short equations: one electrical and one mechanical. For my robot's wheels, I used an even simpler model with three numbers: how speed relates to voltage, how quickly the motor speeds up, and how much voltage it takes to overcome friction (back-EMF constant, time constant and dry-friction term, respectively).
 
-So I recorded my robot's wheels, let a computer find the three numbers that best reproduced the recordings, and got a model that matched the data nicely. Except one number was impossible. Friction came out negative, as if something invisible were pushing the wheel.
-
-Tracking down that minus sign took me through the robot's software, its electronics and its mechanics. It also turned out to be a small version of a problem that many robotics teams now work on: how to make a simulated motor behave like a real one.
+But when I fitted those numbers to my wheel-encoder data, one value made no sense: the model said friction was negative - as if something was pushing the wheel along. So to find out why, I traced the problem through the robot's software, electronics and mechanics. This turned out to be a small example of a bigger challenge in robotics: making a simulated motor behave like a real one.
 
 ## Why simulated motors matter
 
-Modern robots learn a lot in simulation before they move in the real world. A walking policy can try millions of steps in a simulator in the time a real robot takes a few hundred, and nobody has to repair a fallen robot. The catch is the *reality gap*: a controller that works in simulation can fail on hardware, because the simulated world is not quite the real one.
+A robot can practice far more in simulation than it can in the real world. However that practice is only useful if the simulation behavior is close enough to the real machine behavior, and when it's not we stumble into a problem famously known as the *reality gap*: a program that works in simulation can fail on hardware; and motors are a big part of that gap [1].
 
-Motors are a big part of that gap. A study of a gear-driven humanoid robot puts it plainly: "the characteristics of actuators in legged robots have a considerable influence on sim-to-real transfer" [1]. An *actuator* is whatever makes a joint move, usually an electric motor with a gearbox and a driver circuit.
+The textbook model of a DC motor is short - apply a voltage, and the motor speeds up until the voltage it generates while spinning (the *back-EMF*) nearly cancels the supply. In steady state, speed is roughly proportional to voltage:
 
-The textbook model of a DC motor is short. Apply a voltage, and the motor speeds up until the voltage it generates while spinning (the *back-EMF*) nearly cancels the supply. In steady state, speed is roughly proportional to voltage:
+$$\omega \approx \frac{U}{k_e}$$
 
-$$\omega \approx \frac{u}{k_e}$$
+Here ω is the speed, U is the applied voltage, and kₑ is the motor's back-EMF constant.
 
-Here ω is the speed, u is the applied voltage, and kₑ is the motor's back-EMF constant. Simulators have long used models close to this. Real motors add friction that holds them still at low power, heating that weakens them, current limits, gearbox play and electronics that do not deliver the voltage you think they do. In April 2026, the MuJoCo physics simulator, widely used in robot learning, added a dedicated DC motor model that covers many of these effects [2, 3].
+That simple relationship is a good starting point, but real motors also have friction, heating, current limits, gearbox play and electronics that may deliver a different voltage than the one our code requests.
 
-## How engineers copy a motor into a simulator
+Hence the question arises: how do we determine which of these effects matter for a given motor, and how strong they are?
 
-The process is called *system identification*. In plain words: measure what the real thing does, write down a model with a few unknown numbers, and choose the numbers so the model reproduces the measurements [4]. It has three steps.
+## How simulation replicates real motor behavior
 
-**1. Excite the motor.** You need an input that reveals every parameter. A constant voltage tells you nothing about inertia, because the motor never accelerates once it reaches steady speed. That is why engineers use steps, square waves, chirps or random sequences. The technical term is a *persistently exciting* input [5].
+The answer is the four step process called *system identification*.
 
-**2. Fit the model.** *Fitting* means adjusting the unknown numbers until the model's output matches the recording as closely as possible, much like drawing the best straight line through a cloud of points. The usual method is least squares. Speed and acceleration are often noisy, so some teams estimate them with a Kalman filter, the same tool robots use to fuse sensors for localization [5]. A recent review lists many fitting methods for permanent-magnet DC motors, from classic least squares to evolutionary search [6].
+And each step has its own intricacies:
 
-**3. Test on data the model has never seen.** This step is the one that matters most, and the next part of my story shows why.
+**1. Design the experiment.** Our goal is to choose an input that makes the motor reveal the dynamics in its behavior that we want to measure. That input is essentially a pattern of commands sent over time, called the *input signal* (or *excitation signal*) [10].
 
-I followed these steps for the wheel motors of a TRIK educational robot (a Mabuchi RK-370CA motor with a gearbox). I gave the motors steps of constant power and square, sawtooth and triangle waves, and logged the wheel angle from the encoders. Then I fitted the simple three-number model from the beginning of this article.
+And the choice of the input signal matters, because a motor only unveils its property when the input makes it show. For example: a constant voltage can reveal the motor's eventual speed, yet very little about how quickly it gets there. Thus engineers usually vary the input with voltage steps, square waves, chirps or random signals.
 
-The fit looked reasonable. The back-EMF constant came out close to the value I had calculated from the datasheet (about 0.7 V·s/rad at the wheel), and the motor's time constant came out at about 0.2 s. The time constant is how quickly the motor reaches its final speed.
+In technical terms, the input needs to be *persistently exciting*: varied enough to reveal each parameter [5].
 
-The third number, *dry friction*, was the problem. With the wheels lifted off the ground, the fit wanted it to be negative. Negative friction would mean the motor gets help from nowhere: the wheel was turning faster than the voltage I fed into the model could explain.
+**2. Record and clean the data.** Record both input (voltage or PWM duty) and output (wheel angle, speed or current), and convert everything to physical units. Encoder readings are noisy, and computing speed and acceleration from them amplifies that noise, so the signals should be filtered. The Kalman filter, the same kind of tool robots use to combine sensor readings when figuring out where they are, can be used for this [5].
 
-## The hidden layers between your code and the wheel
+**3. Fit the model to the measurements.** Choose a mathematical model structure, then adjust the unknown values until the model's output is as close as possible to the real motor data. A common approach is ordinary least squares, though many other methods exist, ranging from nonlinear least squares to evolutionary search [6].
 
-The fix was not in the motor. It was in the layers between my program and the motor.
+**4. Check the model on new data.** Test the model on recordings it hasn't seen. This shows whether it has captured the motor's behavior or only learned to match the tests it was given.
+
+I followed these exact steps for the wheel motors of a TRIK robot (a Mabuchi RK-370CA motor with a gearbox) - gave the motors steps of constant power and square, sawtooth and triangle waves, and logged the wheel angle from the encoders; then fitted the simple three-number model from the beginning of this article.
+
+And honestly at first the fit looked reasonable: the back-EMF constant came out close to the value I had calculated from the datasheet (about 0.7 V·s/rad at the wheel), and the motor's time constant came out at about 0.2 s.
+
+Nevertheless the third value, dry friction, was the problem. With the wheels lifted off the ground, the fit wanted it to be negative. Negative friction would imply that the motor gets help from nowhere: the wheel was turning faster than the applied voltage value put into the model could explain.
+
+## Hidden layers between code and wheels
+
+Turns out the problem was not in the motor, it was in the layers between my program and the motor.
 
 ![Signal chain from program to wheel](figures/signal_chain.png)
 *Figure 1. What happens between `setPower(60)` and the wheel. Diagram: author.*
 
-**Layer 1: software.** My program called `setPower(60)`. In the robot's open-source runtime [7], this value is not sent to the motor driver. The runtime first passes it through a calibration curve measured for this motor type, so that wheel speed rises roughly in proportion to the requested power. On that curve, the motor already reaches about 64% of its top speed at 20% duty. Duty is the share of time the driver connects the battery. My program asked for 60% power. The motor received about 19%. My model had been assuming 60% the whole time.
+**Layer 1: software.** My program makes a `setPower(60)` call; the robot's open-source runtime [7] does not send this value straight to the driver, but instead the runtime first passes it through a calibration curve measured for this motor type, so that wheel speed rises roughly in proportion to the requested power. On that curve, the motor already reaches about 64% of its top speed at 20% duty. *Duty* is the share of time the driver connects the battery.
+
+So my program asked for 60% power, and the motor actually received about 19%.
 
 ![TRIK power-to-duty map](figures/v9_fig1_map.png)
 *Figure 2. Requested power versus the duty cycle the motor actually gets on the TRIK, from the runtime's default configuration. The dotted line is what I assumed at first. Plot: author.*
 
-**Layer 2: electronics.** The driver switches the battery on and off many times per second (*PWM*, pulse-width modulation). During the off part, my data shows that the driver lets the motor float instead of short-circuiting it. Once the current dies out, the motor's terminals show only the voltage the spinning motor generates itself. The average voltage over one cycle is then:
+**Layer 2: electronics.** The driver switches the battery on and off many times per second (*PWM*, pulse-width modulation). During the off part, my data shows that the driver lets the motor float instead of short-circuiting it. Once the current dies out, the motor's terminals show only the voltage the spinning motor generates itself. Thus the average voltage over one cycle is:
 
-$$v = d \, U_b + (1 - d) \, k_e \, \omega$$
+$$v = d\,U_b + (1 - d)\,k_e\,\omega$$
 
-Here d is the duty cycle and U_b is the battery voltage. In words: battery voltage while switched on, the motor's own back-EMF while switched off. At low duty this is much more than d·U_b, which explains the "negative friction".
+Here $d$ is duty cycle, $U_b$ is battery voltage and $k_e$ is back-EMF constant and ω is the wheel speed. At low duty, the average can exceed $d\,U_b$, which explains the negative friction effect we saw in initial results.
 
-How can you tell the motor floats without measuring its voltage? Watch it coast. When power is cut, a floating motor slows down at a constant rate, because only friction brakes it. A short-circuited motor would brake itself exponentially. My coast-down recordings fitted the constant-rate shape about six times better.
+But how can we tell the motor floats without measuring its voltage? By watching it coast. When power is cut, a floating motor slows down at a constant rate, because only friction brakes it, meanwhile a short-circuited motor would brake itself exponentially. My coast-down recordings fitted the constant-rate shape about six times better, so we can conclude that our motor floats.
 
 **Layer 3: mechanics.** With the correct input, the dry friction came out positive in every test: about 0.4 V with the wheels lifted and 0.7–0.8 V with the robot on the floor, where its weight presses on the wheels.
 
-## A model can fit and still be wrong
+## Good fit can still hide a bad assumption
 
-The motor's time constant changed too. With the wrong input, the best fit was 0.2 s. With the correct input, it was about 0.05 s, four times faster. The simple model had matched my data by pretending the motor was slow, to make up for the voltage it was not seeing.
+With the original input, the model estimated a time constant of 0.2 s. After correcting the input, the estimate dropped to about 0.05 s. The first model had made the motor look four times slower to compensate for the voltage it wasn't actually receiving.
 
-This is the real lesson. A model with a wrong assumption can still fit the data, because its parameters quietly bend to hide the error. Put such a model in a simulator, and it reproduces the experiments it was fitted on but fails on anything new. The corrected model, tested on signals it had not been fitted on, predicted the lifted wheel's angle within 0.23–0.79 rad. That is below the 0.78–1.38 rad difference between two identical runs of the real motor. The model is now about as consistent as the motor itself.
+And this is how deceptive a good fit can be: its parameters can quietly absorb a wrong assumption. It may match the experiments it was tuned on, then fail when the input changes. Testing on data the model hasn't seen helps reveal that problem.
 
-## Where this is used now
+The corrected model's wheel-angle error on new test signals was 0.23–0.79 rad, while two runs of the real motor differed by 0.78–1.38 rad. The prediction errors were now roughly on the same scale as the variation between repeated experiments.
 
-These ideas now appear in research on full-size robots.
+## How researchers are tackling the same problem
 
-- **Simulators now include detailed motor models.** MuJoCo's DC motor actuator, added in version 3.7.0 (April 2026), can model current limits, winding inductance, temperature-dependent resistance, cogging torque and the LuGre friction model [2, 3]. LuGre treats the contact between surfaces as tiny elastic bristles that bend before they slip. The documentation maps most parameters to typical datasheet entries, so engineers can start from the motor's specifications.
-- **Identification needs less hardware.** Kovalev and colleagues fit actuator models "from encoder motion alone", without torque sensors or access to the motor controller's internals, by differentiating through the simulator [8]. On held-out data, the position error fell from 14.20 to 7.54 milliradians. A walking policy trained with the refined model travelled 46% farther and drifted 75% less in rotation on the real robot. An earlier version of the approach used MuJoCo's differentiable backend, MuJoCo XLA [9].
-- **Low speed is where it counts.** More than twenty years ago, Kara and Eker showed that adding friction and dead-zone terms barely changed the average error of a DC motor model (19.65 against 21.48 rpm) but greatly improved it near zero speed, where the motor changes direction [10]. Walking and grasping robots spend much of their time near zero speed.
+The problems I ran into with a small robot show up in current robotics research too:
+
+- **Simulators are adding richer motor models.** MuJoCo's DC motor model, added in version 3.7.0 (April 2026), can represent current limits, winding inductance, temperature-dependent resistance, cogging torque and LuGre friction [2, 3]. LuGre models friction as tiny elastic bristles that bend before they slip. The documentation maps many of its parameters to typical datasheet values, giving engineers a starting point.
+- **Motor identification can work with less hardware.** Kovalev and colleagues fit actuator models "from encoder motion alone" - without torque sensors or access to the motor controller's internals [8]. On data set aside for testing, their position error fell from 14.20 to 7.54 milliradians. A walking policy trained with the refined model travelled 46% farther on the real robot and drifted 75% less in rotation.
+- **Low-speed behavior deserves special attention.** Kara and Eker found that adding friction and dead-zone terms barely changed the average error of a DC motor model: 19.65 rpm versus 21.48 rpm. But the additions greatly improved accuracy near zero speed, where the motor changes direction [9].
 
 ## Limits and open problems
 
-**Parameters are not constant.** Copper resistance rises by about 0.4% per degree Celsius, so a warm motor is weaker than a cold one [2]. Cheap motors also vary from unit to unit: in one study of the same motor model, the specifications gave its torque constant only within ±18% [4].
+**Parameters are not constant.** A motor's parameters can change with temperature and vary from one unit to another. Copper resistance rises by about 0.4% per degree Celsius, so a warm motor can produce less torque than a cold one [2]. And even motors of the same model can differ: one study found that the manufacturer's torque-constant specification covered variation of about ±18% [4]. A model fitted to one motor or temperature may not describe another very well.
 
-**Friction is hard to simulate.** In the LuGre model the bristles are very stiff. With a simple integration method, the simulator becomes unstable unless it takes steps of about a microsecond, so MuJoCo had to solve these equations in a special way [2].
+**Friction is hard to simulate.** Detailed friction models like LuGre are so stiff that a simple simulator becomes unstable, so MuJoCo had to solve them in a special way [2].
 
 **The hidden layers stay hidden.** My robot's calibration curve was visible only because its runtime is open source, and I still assumed the robot uses the default configuration. On commercial robots, firmware and driver behavior are often closed. Methods like Kovalev's work around this by treating the whole drive as a black box. But a black box can bend its parameters just as my simple model did. Testing on held-out data is the only protection.
 
-**The real world adds coupling.** On the floor, my model was less accurate, because the two wheels are linked through the robot's body, which turns and lets the wheels slip.
+**The real world adds coupling.** On the floor, my model was less accurate, because the two driven wheels are linked through the robot's body, which turns and lets the wheels slip.
 
-## What comes next
+## Looking Ahead
 
-I expect motor models to become as standard as robot geometry in simulation over the next three to five years. A robot's description file already lists link lengths and masses. I think it will also carry an identified actuator model, ideally published by the manufacturer like a datasheet.
+Now that we see how nuanced the behavior of a simple DC motor gets, I expect that within 3–5 years manufacturers will publish an identified motor model alongside the datasheet.
 
-I also think the least visible layers will get the most attention: driver electronics and firmware. My own error came neither from physics nor from a poor fitting method. It came from one calibration table in software. Whoever builds a simulator of a robot is really building a simulator of the whole chain, from a line of code to a turning wheel.
+Additionally, encoder-only methods like Kovalev's [8] could also automate identification: if they become fast and cheap enough, robots could identify their own motors, the way they calibrate a gyroscope at startup, and repeat it as the motors warm up or wear out.
+
+Finally, I think the hidden layers deserve much more attention, as in my case one calibration table hidden in software was enough to make a good-looking model wrong.
 
 ---
 
@@ -102,5 +116,5 @@ I also think the least visible layers will get the most attention: driver electr
 6. M. F. Fazdi, P.-W. Hsueh, "Parameters Identification of a Permanent Magnet DC Motor: A Review," *Electronics* 12(12), 2559, 2023. https://doi.org/10.3390/electronics12122559
 7. trikRuntime source code, `trikControl/src/powerMotor.cpp` and `configs/kernel-4.14/system-config.xml`. https://github.com/trikset/trikRuntime
 8. V. Kovalev, E. Chaikovskaia, E. Davydenko, R. Gorbachev, "Trajectory-based actuator identification via differentiable simulation," arXiv:2604.10351, 2026. https://arxiv.org/abs/2604.10351
-9. V. Kovalev et al., "Achieving Precise and Reliable Locomotion with Differentiable Simulation-Based System Identification," IROS 2025, arXiv:2508.04696. https://arxiv.org/abs/2508.04696
-10. T. Kara, İ. Eker, "Nonlinear modeling and identification of a DC motor for bidirectional operation with real time experiments," *Energy Conversion and Management* 45, 2004. https://doi.org/10.1016/j.enconman.2003.08.005
+9. T. Kara, İ. Eker, "Nonlinear modeling and identification of a DC motor for bidirectional operation with real time experiments," *Energy Conversion and Management* 45, 2004. https://doi.org/10.1016/j.enconman.2003.08.005
+10. Z. Kollár, "Excitation Signals for Identification of Dynamic Systems," SciEngineer, 5 December 2022. https://sciengineer.com/excitation-signals-for-identification-of-dynamic-systems/
